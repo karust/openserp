@@ -193,7 +193,21 @@ func (s *Server) renderedExtractFetch(ctx context.Context, req extractpkg.Extrac
 	if err != nil {
 		return nil, err
 	}
-	return RenderExtractHTML(WithRequestProxyURL(ctx, req.ProxyURL), browser, req)
+	out, err := RenderExtractHTML(WithRequestProxyURL(ctx, req.ProxyURL), browser, req)
+	if err != nil {
+		return nil, err
+	}
+	// Chrome follows redirects and script navigations on its own, so the
+	// page it ended on must pass the same public-target policy as the input.
+	if !cfg.AllowPrivateNetworks {
+		if out.FinalURL == "" {
+			return nil, fmt.Errorf("%w: rendered page URL is unavailable", ErrTargetNotAllowed)
+		}
+		if err := ValidatePublicHTTPURL(ctx, out.FinalURL); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // RenderExtractHTML navigates an already-resolved browser to the target,
