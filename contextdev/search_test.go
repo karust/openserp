@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 
 	"github.com/karust/openserp/core"
 )
@@ -157,5 +159,39 @@ func TestAnonymousRefusalDoesNotRetry(t *testing.T) {
 	_, err := e.Search(t.Context(), core.Query{Text: "q"})
 	if err == nil || !strings.Contains(err.Error(), "anonymous") || calls.Load() != 1 {
 		t.Fatalf("unexpected result: %v, requests: %d", err, calls.Load())
+	}
+}
+
+type failingTransport struct{ err error }
+
+func (tr failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, tr.err
+}
+
+func TestTransportTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		err     error
+		timeout bool
+	}{
+		{"deadline", context.DeadlineExceeded, true},
+		{"network timeout", &net.DNSError{IsTimeout: true}, true},
+		{"other network failure", &net.DNSError{IsNotFound: true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := New("")
+			e.client.Transport = failingTransport{tc.err}
+			_, err := e.Search(t.Context(), core.Query{Text: "q"})
+			if err == nil || errors.Is(err, core.ErrTimeout) != tc.timeout {
+				t.Fatalf("got %v, want timeout=%t", err, tc.timeout)
+			}
+		})
+	}
+}
+
+func TestResponseBodyTimeout(t *testing.T) {
+	r := iotest.ErrReader(&net.DNSError{IsTimeout: true})
+	if _, err := parseResults(r, 10); !errors.Is(err, core.ErrTimeout) {
+		t.Fatalf("got %v, want timeout", err)
 	}
 }

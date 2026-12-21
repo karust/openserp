@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -98,7 +99,7 @@ func (e *Engine) Search(ctx context.Context, q core.Query) ([]core.SearchResult,
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if errors.Is(err, context.DeadlineExceeded) {
+		if isTimeout(err) {
 			return nil, core.ErrTimeout
 		}
 		return nil, errors.New("contextdev: HTTP request failed")
@@ -123,9 +124,14 @@ func (e *Engine) Search(ctx context.Context, q core.Query) ([]core.SearchResult,
 	}
 }
 
+func isTimeout(err error) bool {
+	var netErr net.Error
+	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout())
+}
+
 func parseResults(r io.Reader, limit int) ([]core.SearchResult, error) {
 	data, err := io.ReadAll(io.LimitReader(r, maxResponse+1))
-	if errors.Is(err, context.DeadlineExceeded) {
+	if isTimeout(err) {
 		return nil, core.ErrTimeout
 	}
 	if err != nil {
